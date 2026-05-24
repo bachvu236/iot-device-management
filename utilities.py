@@ -45,6 +45,14 @@ DEFAULT_COMMANDS = [
             "timeout": 10,
         },
     },
+    {
+        "name": "Handshake",
+        "payload": {
+            "action": "handshake",
+            "clientId": "replace-me",
+            "capabilities": {},
+        },
+    },
 ]
 
 

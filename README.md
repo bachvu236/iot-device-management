@@ -109,3 +109,23 @@ Example:
 ## 📄 License
 
 Free to use and modify.
+
+------------------------------------------------------------------------
+
+## 🤝 Handshake (new)
+
+- **Default command:** A new `Handshake` preset is available in the default commands list. It contains a sample payload:
+
+```json
+{
+    "action": "handshake",
+    "clientId": "replace-me",
+    "capabilities": {}
+}
+```
+
+- **Auto-send on connect:** In the Server configuration area there is an "Auto-send handshake on connect" checkbox. When enabled, if a handshake JSON payload is present in the request editor it will be sent automatically once the WebSocket connection opens.
+
+- **Manual send:** You can still edit the handshake JSON in the request area and press Send to transmit the handshake manually; the UI will log the send and any server response.
+
+- **Validation:** The client performs simple validation and will not send non-JSON or payloads missing the `action` field; errors appear in the UI log.
