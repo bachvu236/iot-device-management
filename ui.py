@@ -18,6 +18,7 @@ class AppUI:
         self.selected_option = tk.IntVar(value=0)
         self.ws_url_var = tk.StringVar(value="ws://localhost:8765/ws")
         self.http_url_var = tk.StringVar(value="http://localhost:8765")
+        self.auto_handshake_var = tk.BooleanVar(value=True)
 
         self.request_text = None
         self.log_text = None
@@ -86,6 +87,12 @@ class AppUI:
         ttk.Label(frame, text="HTTP Base URL:").grid(row=1, column=0, sticky="w", padx=8, pady=6)
         ttk.Entry(frame, textvariable=self.http_url_var).grid(row=1, column=1, sticky="ew", padx=8, pady=6)
 
+        ttk.Checkbutton(
+            frame,
+            text="Auto-send handshake on connect",
+            variable=self.auto_handshake_var,
+        ).grid(row=2, column=0, columnspan=2, sticky="w", padx=8, pady=4)
+
     def _build_request_section(self) -> None:
         frame = ttk.LabelFrame(self.root, text="Command / Request")
         frame.grid(row=3, column=0, sticky="nsew", padx=12, pady=6)
@@ -142,6 +149,13 @@ class AppUI:
         self.request_text.delete("1.0", tk.END)
         self.request_text.insert("1.0", json.dumps(payload, indent=2))
         self.logger.log(f'Loaded default command: {DEFAULT_COMMANDS[index]["name"]}')
+        # If the loaded default is the Handshake command, keep the manager up-to-date
+        try:
+            if DEFAULT_COMMANDS[index]["name"] == "Handshake":
+                # pass the payload to the ws_manager so it can auto-send if configured
+                self.ws_manager.set_handshake_payload(payload)
+        except Exception:
+            pass
 
     def _get_request_text(self) -> str:
         return self.request_text.get("1.0", tk.END).strip()
@@ -158,14 +172,33 @@ class AppUI:
             return None
 
     def _handle_ws_message(self, message: str) -> None:
+        # Try to detect handshake responses and log them specially
+        try:
+            obj = json.loads(message)
+            if isinstance(obj, dict) and obj.get("action") == "handshake":
+                self.logger.log(f"Handshake response received: {message}")
+                return
+        except Exception:
+            pass
         self.logger.log(f"WebSocket received: {message}")
 
     def _handle_ws_status_change(self, connected: bool) -> None:
         self.ws_connected = connected
 
     def connect(self) -> None:
-        self.ws_manager.connect(self.ws_url_var.get().strip())
+        # If auto-handshake is enabled, parse current request area and set handshake payload
+        try:
+            self.ws_manager.auto_handshake = self.auto_handshake_var.get()
+            if self.ws_manager.auto_handshake:
+                parsed = self._parse_request_json()
+                if parsed is not None:
+                    # Only set if it looks like a JSON object
+                    if isinstance(parsed, dict):
+                        self.ws_manager.set_handshake_payload(parsed)
+        except Exception:
+            pass
 
+        self.ws_manager.connect(self.ws_url_var.get().strip())
     def disconnect(self) -> None:
         self.ws_manager.disconnect()
 
@@ -173,8 +206,15 @@ class AppUI:
         payload = self._parse_request_json()
         if payload is None:
             return
-        self.ws_manager.send_json(payload)
+        # If this is a handshake payload, update the manager's stored handshake
+        try:
+            if isinstance(payload, dict) and payload.get("action") == "handshake":
+                self.ws_manager.set_handshake_payload(payload)
+                self.logger.log("Sending handshake manually.")
+        except Exception:
+            pass
 
+        self.ws_manager.send_json(payload)
     def send_http(self) -> None:
         request_data = self._parse_request_json()
         if request_data is None:

@@ -18,6 +18,10 @@ class WebSocketManager:
         self.ws_app = None
         self.ws_thread = None
         self.connected = False
+        self.handshake_payload: Optional[dict] = None
+        self._handshake_lock = threading.Lock()
+        # When True, send handshake automatically on connect if handshake_payload is set
+        self.auto_handshake: bool = False
 
     def connect(self, ws_url: str) -> None:
         if self.connected:
@@ -69,6 +73,44 @@ class WebSocketManager:
         except Exception as exc:
             self.logger.log(f"WebSocket send error: {exc}")
 
+    def set_handshake_payload(self, payload: dict) -> None:
+        """Store handshake payload for later sending.
+
+        Thread-safe setter used by UI code.
+        """
+        if not isinstance(payload, dict):
+            self.logger.log("Handshake payload must be a JSON object/dict.")
+            return
+        with self._handshake_lock:
+            self.handshake_payload = payload
+        self.logger.log("Handshake payload set.")
+
+    def send_handshake(self) -> None:
+        """Validate and send the stored handshake payload via WebSocket."""
+        with self._handshake_lock:
+            payload = self.handshake_payload
+
+        if payload is None:
+            self.logger.log("No handshake payload set; skipping send.")
+            return
+
+        # Simple validation: must be a dict and have action == 'handshake' or at least an 'action' key
+        if not isinstance(payload, dict):
+            self.logger.log("Invalid handshake payload: must be a JSON object/dict.")
+            return
+
+        action = payload.get("action")
+        if action != "handshake" and "action" not in payload:
+            self.logger.log("Invalid handshake payload: missing required 'action' field (expected 'handshake').")
+            return
+
+        # Use existing send_json which logs on send
+        try:
+            self.send_json(payload)
+            self.logger.log("Handshake sent successfully.")
+        except Exception as exc:
+            self.logger.log(f"Failed to send handshake: {exc}")
+
     def _set_connected(self, value: bool) -> None:
         self.connected = value
         if self.on_status_change:
@@ -77,6 +119,14 @@ class WebSocketManager:
     def _on_open(self, _ws) -> None:
         self._set_connected(True)
         self.logger.log("WebSocket connected.")
+        # Automatically send handshake if enabled and payload is set
+        try:
+            if getattr(self, "auto_handshake", False) and self.handshake_payload is not None:
+                # send in a separate thread to avoid blocking the on_open handler
+                threading.Thread(target=self.send_handshake, daemon=True).start()
+        except Exception:
+            # ensure no exceptions propagate from handshake sending
+            pass
 
     def _on_message(self, _ws, message: str) -> None:
         if self.on_message:
